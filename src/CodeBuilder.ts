@@ -157,7 +157,7 @@ export abstract class CodeBuilder {
                             .replace(/\.\.\//g, '')
                             .replace(/\.\//g, ''); // globmatch bug ? it can't parse path which have '.' or '..'
                         if (globmatch.isMatch(searchPath, expr)) {
-                            const val = parttenInfo[expr]?.replace(/\r\n|\n/g, ' ').replace(/\\r|\\n|\\t/g, ' ').trim();
+                            const val = normalizeSourceOptionValue(parttenInfo[expr]);
                             if (val) {
                                 if (srcParams[srcInf.path]) {
                                     srcParams[srcInf.path] += ` ${val}`
@@ -168,6 +168,23 @@ export abstract class CodeBuilder {
                         }
                     }
                 });
+            };
+
+            const normalizeSourceOptionValue = (input: any): string | undefined => {
+                if (typeof input === 'string') {
+                    const val = input.replace(/\r\n|\n/g, ' ').replace(/\\r|\\n|\\t/g, ' ').trim();
+                    return val || undefined;
+                }
+                if (Array.isArray(input)) {
+                    const val = input
+                        .filter((item): item is string => typeof item === 'string')
+                        .map(item => item.replace(/\r\n|\n/g, ' ').replace(/\\r|\\n|\\t/g, ' ').trim())
+                        .filter(item => item.length > 0)
+                        .join(' ')
+                        .trim();
+                    return val || undefined;
+                }
+                return undefined;
             };
 
             if (options) {
@@ -322,7 +339,7 @@ export abstract class CodeBuilder {
                 shellOption.shellArgs = ['-c'];
             }
             // setup task
-            const task = new vscode.Task({ type: 'shell', command: commandLine }, vscode.TaskScope.Workspace,
+            const task = new vscode.Task({ type: 'eide.bash', command: commandLine, label: title }, vscode.TaskScope.Workspace,
                 title, 'eide.builder', new vscode.ShellExecution(commandLine, shellOption), []);
             task.group = vscode.TaskGroup.Build;
             task.isBackground = false;

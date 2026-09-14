@@ -51,6 +51,8 @@
 
     "eide.operation.open.history": "打开历史记录",
     "eide.operation.clear.history": "清除历史记录",
+    "eide.operation.open_sysconfig": "打开 TI SysConfig GUI",
+    "eide.operation.generate_sysconfig": "生成 TI SysConfig 代码",
 
     "eide.explorer.root.add.folder": "添加源文件夹",
     "eide.explorer.root.remove.folder": "移除源文件夹",
@@ -146,6 +148,7 @@
     "settings.arm.gcc.prefix": "GNU Arm Embedded Toolchain 编译器前缀 [`example: arm-none-eabi-`]",
 
     "settings.arm.llvm.install.folder": "'LLVM Embedded Toolchain For Arm' 的安装目录",
+    "settings.arm.option.auto_generate_rte_components": "自动生成 RTE_Components.h",
 
     "settings.armcc.ini": "Keil MDK-ARM `UV4.exe` 或 `TOOLS.INI` 文件路径 [`example: C:\\Keil_v5\\UV4\\UV4.exe`]",
     "settings.armcc.convert.axf": "编译完成后将 `.axf` 转换为 `.elf`",
@@ -155,6 +158,10 @@
 
     "settings.riscv.gcc.install.folder": "RISC-V Toolchain 安装目录 [`example: D:\\xpack-riscv-none-embed-gcc-8.3.0-2.3`]",
     "settings.riscv.gcc.prefix": "RISC-V Toolchain 编译器前缀，例如：`riscv-none-embed-`",
+    "settings.anygcc.install.folder": "通用 GCC 工具链安装目录",
+    "settings.anygcc.prefix": "通用 GCC 工具链编译器前缀",
+    "settings.ti.sysconfig.path": "TI SysConfig GUI 路径。可以填写 SysConfig 安装目录，也可以直接填写 `sysconfig_gui.sh` / `sysconfig_gui.bat` 文件路径。",
+    "settings.ti.mspm0sdk.path": "TI MSPM0 SDK 根目录，或 `.metadata/product.json` 文件路径。用于 SysConfig CLI 生成代码。",
 
     "settings.jlink.install.folder": "JLink 安装目录 [`example: C:\\Program Files (x86)\\SEGGER\\JLink`]",
     "settings.jlink.device.xml": "JLinkDevices.xml 文件路径",

@@ -112,28 +112,28 @@ export class ResInstaller {
 
         this.registerTool('SDCC', {
             resource_name: 'sdcc',
-            readable_name: 'SDCC (latest version)',
+            readable_name: 'SDCC 编译器（最新版）',
             setting_name: 'SDCC.InstallDirectory',
             no_binaries: no_binaries
         });
 
         this.registerTool('GCC', {
             resource_name: 'gcc_arm',
-            readable_name: 'GNU Arm Embedded Toolchain (15.x)',
+            readable_name: 'GNU Arm Embedded Toolchain（Arm GCC 15.x）',
             setting_name: 'ARM.GCC.InstallDirectory',
             no_binaries: no_binaries
         });
 
         this.registerTool('LLVM_ARM', {
             resource_name: 'llvm_arm',
-            readable_name: 'LLVM Embedded Toolchain For Arm (20.x.x)',
+            readable_name: 'LLVM Embedded Toolchain For Arm（20.x.x）',
             setting_name: 'ARM.LLVM.InstallDirectory',
             no_binaries: no_binaries
         });
 
         this.registerTool('RISCV_GCC', {
             resource_name: 'gcc_riscv',
-            readable_name: 'RISC-V GCC Toolchain',
+            readable_name: 'RISC-V GCC 工具链',
             setting_name: 'RISCV.InstallDirectory',
             no_binaries: no_binaries
         });
@@ -153,7 +153,7 @@ export class ResInstaller {
 
         this.registerTool('STVP', {
             resource_name: 'stvp',
-            readable_name: 'STVP Flasher For STM8',
+            readable_name: 'STVP 烧录工具（STM8）',
             setting_name: 'STM8.STVP.CliExePath',
             resource_repath_in_pack: `STVP_CmdLine${platform.exeSuffix()}`,
             no_binaries: no_binaries,
@@ -169,7 +169,7 @@ export class ResInstaller {
 
         this.registerTool('STLink', {
             resource_name: 'st_cube_programer',
-            readable_name: 'STM32 Cube Programmer CLI',
+            readable_name: 'STM32 Cube Programmer 命令行工具',
             setting_name: 'STLink.ExePath',
             resource_repath_in_pack: `bin/STM32_Programmer_CLI${platform.exeSuffix()}`,
             no_binaries: no_binaries,
@@ -181,17 +181,22 @@ export class ResInstaller {
             }
         });
 
+        const no_openocd_binaries = os.platform() != 'win32' || os.arch() != 'x64';
         this.registerTool('OpenOCD', {
-            resource_name: 'openocd_7a1adfbec_mingw32',
-            readable_name: 'OpenOCD Programmer (v0.12.0-rc2)',
+            use_external_index: true,
+            resource_name: 'openocd_xpack_0.12.0-7_win32_x64',
+            readable_name: 'OpenOCD 烧录工具（xPack v0.12.0-7，支持 MSPM0）',
             setting_name: 'OpenOCD.ExePath',
-            resource_repath_in_pack: `bin/openocd${platform.exeSuffix()}`,
-            no_binaries: no_binaries
+            resource_repath_in_pack: `xpack-openocd-0.12.0-7/bin/openocd${platform.exeSuffix()}`,
+            url: 'https://github.com/xpack-dev-tools/openocd-xpack/releases/download/v0.12.0-7/xpack-openocd-0.12.0-7-win32-x64.zip',
+            zip_type: 'zip',
+            no_binaries: no_openocd_binaries,
+            detail: 'Windows x64 OpenOCD 安装包，内含 TI MSPM0 target 脚本。其它平台仍可手动配置 OpenOCD 路径。'
         });
 
         this.registerTool('cppcheck', {
             resource_name: 'cppcheck',
-            readable_name: 'Cppcheck (Code Inspection)',
+            readable_name: 'Cppcheck（代码静态检查）',
             setting_name: 'Cppcheck.ExecutablePath',
             resource_repath_in_pack: `cppcheck${platform.exeSuffix()}`,
             no_binaries: no_binaries
@@ -608,4 +613,3 @@ export class ResInstaller {
         return _instance;
     }
 }
-

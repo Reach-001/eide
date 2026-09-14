@@ -36,7 +36,7 @@
     "homepage": "https://em-ide.com",
     "license": "MIT",
     "description": "A mcu development environment for 8051/AVR/STM8/Cortex-M/MIPS/RISC-V",
-    "version": "3.27.2",
+    "version": "3.31.25",
     "preview": false,
     "engines": {
         "vscode": "^1.89.0"
@@ -456,7 +456,7 @@
                     "EIDE.ARM.Option.AutoGenerateRTE_Components": {
                         "type": "boolean",
                         "scope": "resource",
-                        "description": "Auto Generate RTE_Components.h",
+                        "description": "%settings.arm.option.auto_generate_rte_components%",
                         "default": true
                     },
                     "EIDE.STM8.STVP.CliExePath": {
@@ -510,13 +510,25 @@
                     "EIDE.Toolchain.AnyGcc.InstallDirectory": {
                         "type": "string",
                         "scope": "resource",
-                        "markdownDescription": "Any gcc toolchain install directory",
+                        "markdownDescription": "%settings.anygcc.install.folder%",
                         "default": ""
                     },
                     "EIDE.Toolchain.AnyGcc.ToolPrefix": {
                         "type": "string",
                         "scope": "resource",
-                        "markdownDescription": "Any gcc **toolchain prefix**",
+                        "markdownDescription": "%settings.anygcc.prefix%",
+                        "default": ""
+                    },
+                    "EIDE.TI.SysConfig.Path": {
+                        "type": "string",
+                        "scope": "resource",
+                        "markdownDescription": "%settings.ti.sysconfig.path%",
+                        "default": ""
+                    },
+                    "EIDE.TI.MSPM0Sdk.Path": {
+                        "type": "string",
+                        "scope": "resource",
+                        "markdownDescription": "%settings.ti.mspm0sdk.path%",
                         "default": ""
                     }
                 }
@@ -1172,6 +1184,16 @@
                     "dark": "./res/icon/TableToFile_16x.svg",
                     "light": "./res/icon/TableToFile_16x.svg"
                 }
+            },
+            {
+                "command": "eide.operation.open_sysconfig",
+                "category": "eide",
+                "title": "%eide.operation.open_sysconfig%"
+            },
+            {
+                "command": "eide.operation.generate_sysconfig",
+                "category": "eide",
+                "title": "%eide.operation.generate_sysconfig%"
             }
         ],
         "keybindings": [

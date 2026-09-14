@@ -28,7 +28,7 @@ import { File } from "../lib/node-utility/File";
 import { GlobalEvent } from "./GlobalEvents";
 import { SettingManager } from "./SettingManager";
 import { CmdLineHandler } from "./CmdLineHandler";
-import { gotoSet_text, view_str$download_software } from "./StringTable";
+import { gotoSet_text, txt_install_now, view_str$download_software } from "./StringTable";
 import { EncodingConverter } from "./EncodingConverter";
 import { ToolchainName, ToolchainManager } from "./ToolchainManager";
 import { sendCommandToTerminal, deepCloneObject, probers_install } from './utility';
@@ -198,6 +198,8 @@ export abstract class HexUploader<InvokeParamsType> {
     protected project: AbstractProject;
     protected shellPath: string | undefined;
     protected notUseTerminal: boolean;
+    private flashProgress?: vscode.Progress<{ message?: string; increment?: number }>;
+    private flashProgressValue: number = 0;
 
     constructor(prj: AbstractProject) {
         this.project = prj;
@@ -206,33 +208,70 @@ export abstract class HexUploader<InvokeParamsType> {
     }
 
     async upload(eraseAll?: boolean): Promise<FlashCommandResult | void> {
+        return vscode.window.withProgress({
+            location: vscode.ProgressLocation.Notification,
+            title: `${this.toolType} 烧录进度`,
+            cancellable: false
+        }, async (progress) => {
+            this.flashProgress = progress;
+            this.flashProgressValue = 0;
 
-        const dat = await this._prepare(eraseAll);
+            try {
+                this.reportFlashProgress('准备烧录...', 5);
 
-        if (this.notUseTerminal) {
-            if (dat.isOk === false) { // canceled
-                return {
-                    success: false,
-                    message: 'prepare operation failed.'
+                const dat = await this._prepare(eraseAll);
+
+                if (this.notUseTerminal) {
+                    if (dat.isOk === false) { // canceled
+                        this.reportFlashProgress('准备失败', 100);
+                        return {
+                            success: false,
+                            message: 'prepare operation failed.'
+                        }
+                    } else if (dat.isOk instanceof Error) { // has a error
+                        const err = dat.isOk;
+                        this.reportFlashProgress('准备失败', 100);
+                        return {
+                            success: false,
+                            message: 'prepare operation failed.',
+                            error: err
+                        }
+                    }
+                } else {
+                    if (dat.isOk === false) { // canceled
+                        this.reportFlashProgress('已取消', 100);
+                        return;
+                    } else if (dat.isOk instanceof Error) { // has a error
+                        throw dat.isOk;
+                    }
                 }
-            } else if (dat.isOk instanceof Error) { // has a error
-                const err = dat.isOk;
-                return {
-                    success: false,
-                    message: 'prepare operation failed.',
-                    error: err
-                }
-            }
-        } else {
-            if (dat.isOk === false) { // canceled
-                return;
-            } else if (dat.isOk instanceof Error) { // has a error
-                throw dat.isOk;
-            }
-        }
 
-        // start program
-        return this._launch(dat.params);
+                this.reportFlashProgress('启动烧录任务...', 20);
+
+                const result = await this._launch(dat.params);
+                if (result && result.success === false) {
+                    this.reportFlashProgress('烧录失败', 100);
+                } else {
+                    this.reportFlashProgress('烧录完成', 100);
+                }
+                return result;
+            } finally {
+                this.flashProgress = undefined;
+                this.flashProgressValue = 0;
+            }
+        });
+    }
+
+    protected reportFlashProgress(message: string, targetPercent: number) {
+        if (!this.flashProgress)
+            return;
+        const safePercent = Math.max(this.flashProgressValue, Math.min(100, targetPercent));
+        const increment = safePercent - this.flashProgressValue;
+        this.flashProgressValue = safePercent;
+        this.flashProgress.report({
+            increment: increment > 0 ? increment : undefined,
+            message: `${safePercent}% - ${message}`
+        });
     }
 
     protected getUploadOptions<T extends UploadOption>(): T {
@@ -328,14 +367,17 @@ export abstract class HexUploader<InvokeParamsType> {
     async executeShellCommand(title: string, commandLine: string, env?: any, useTerminal?: boolean, cwd?: string): Promise<FlashCommandResult | void> {
         if (this.notUseTerminal) {
             return new Promise<FlashCommandResult | void>((resolve) => {
+                this.reportFlashProgress('正在执行烧录命令...', 35);
                 child_process.exec(commandLine, { env, cwd }, (error, stdout, stderr) => {
                     if (error) {
+                        this.reportFlashProgress('烧录命令执行失败', 100);
                         resolve({
                             success: false,
                             message: stdout.toString() + '\n\n' + stderr.toString(),
                             error
                         });
                     } else {
+                        this.reportFlashProgress('烧录命令执行完成', 90);
                         resolve({
                             success: true,
                             message: stdout.toString() + '\n\n' + stderr.toString(),
@@ -351,13 +393,16 @@ export abstract class HexUploader<InvokeParamsType> {
             });
         } else {
             const silent = SettingManager.instance().isSilentBuildOrFlash();
+            this.reportFlashProgress('正在执行烧录命令...', 35);
             const etask = await sendCommandToTerminal(title, commandLine, {
                 source: 'eide.flasher',
                 env: env,
                 useTerminal: useTerminal,
                 cwd: cwd,
-                silent: silent
+                silent: silent,
+                waitForExit: true
             });
+            this.reportFlashProgress('烧录任务已结束，正在收尾...', 90);
             const bar = StatusBarManager.getInstance().get('flash');
             if (etask && bar) {
                 bar.text = `$(loading~spin) Flashing`;
@@ -1090,6 +1135,8 @@ export interface OpenOCDFlashOptions extends UploadOption {
     interface: string;
 
     baseAddr?: string;
+
+    verify?: boolean;
 }
 
 class OpenOCDUploader extends HexUploader<string[]> {
@@ -1110,6 +1157,17 @@ class OpenOCDUploader extends HexUploader<string[]> {
         }
 
         const option = this.getUploadOptions<OpenOCDFlashOptions>();
+
+        if (/^(ti[\\\/]mspm0|ti_mspm0)$/i.test(option.target.trim()) &&
+            /openocd_7a1adfbec_mingw32/i.test(exe.path)) {
+            const msg = 'The installed OpenOCD is the legacy EIDE package and may not support TI MSPM0. Reinstall the MSPM0-ready OpenOCD package now?';
+            const sel = await vscode.window.showWarningMessage(msg, txt_install_now, 'Cancel');
+            if (sel == txt_install_now) {
+                await ResInstaller.instance().installTool(this.toolType);
+            }
+            return { isOk: false };
+        }
+
         const programs = this.parseProgramFiles(option);
 
         if (programs.length == 0) {
@@ -1140,16 +1198,17 @@ class OpenOCDUploader extends HexUploader<string[]> {
         addConfig('target', option.target);
 
         programs.forEach(file => {
+            const verify = option.verify === false ? '' : ' verify';
             if (/\.bin$/i.test(file.path)) {
                 const addrStr = file.addr || option.baseAddr || this.DEF_BIN_ADDR;
-                commands.push(`-c "program \\"${File.ToUnixPath(file.path)}\\" ${addrStr} verify"`);
+                commands.push(`-c "program \\"${File.ToUnixPath(file.path)}\\" ${addrStr}${verify}"`);
             } else {
-                commands.push(`-c "program \\"${File.ToUnixPath(file.path)}\\" verify"`);
+                commands.push(`-c "program \\"${File.ToUnixPath(file.path)}\\"${verify}"`);
             }
         });
 
         commands.push(`-c "reset run"`);
-        commands.push(`-c "exit"`);
+        commands.push(`-c "shutdown"`);
 
         return {
             isOk: true,

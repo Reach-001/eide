@@ -51,6 +51,8 @@
 
     "eide.operation.open.history": "History Records",
     "eide.operation.clear.history": "Clear History Records",
+    "eide.operation.open_sysconfig": "Open TI SysConfig GUI",
+    "eide.operation.generate_sysconfig": "Generate TI SysConfig Code",
 
     "eide.explorer.root.add.folder": "Add Source Folder",
     "eide.explorer.root.remove.folder": "Remove Source Folder",
@@ -149,6 +151,7 @@
     "settings.arm.gcc.prefix": "ARM GCC toolchain prefix [`example: arm-none-eabi-`]",
 
     "settings.arm.llvm.install.folder": "Install directory of 'LLVM Embedded Toolchain For Arm'",
+    "settings.arm.option.auto_generate_rte_components": "Auto Generate RTE_Components.h",
 
     "settings.armcc.ini": "Keil MDK-ARM `UV4.exe` or `TOOLS.INI` file path [`example: C:\\Keil_v5\\UV4\\UV4.exe`]",
     "settings.armcc.convert.axf": "Convert `.axf` to `.elf` for ARMCC compiler",
@@ -158,6 +161,10 @@
 
     "settings.riscv.gcc.install.folder": "RISC-V toolchain install folder [`example: D:\\xpack-riscv-none-embed-gcc-8.3.0-2.3`]",
     "settings.riscv.gcc.prefix": "RISC-V toolchain prefix, like: `riscv-none-embed-`",
+    "settings.anygcc.install.folder": "Any GCC toolchain install directory",
+    "settings.anygcc.prefix": "Any GCC toolchain prefix",
+    "settings.ti.sysconfig.path": "TI SysConfig GUI path. You can set the SysConfig install directory or `sysconfig_gui.sh` / `sysconfig_gui.bat` file path.",
+    "settings.ti.mspm0sdk.path": "TI MSPM0 SDK root path or `.metadata/product.json` file path. Used by SysConfig CLI generation.",
 
     "settings.jlink.install.folder": "JLink install directory [`example: C:\\Program Files (x86)\\SEGGER\\JLink`]",
     "settings.jlink.device.xml": "JLinkDevices.xml File Path",

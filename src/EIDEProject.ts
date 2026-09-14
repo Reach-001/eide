@@ -802,8 +802,8 @@ export interface SourceExtraMemoryAssignCfg {
 }
 
 export interface SourceExtraCompilerOptionsCfg {
-    files?: { [key: string]: string };
-    virtualPathFiles?: { [key: string]: string };
+    files?: { [key: string]: string | string[] };
+    virtualPathFiles?: { [key: string]: string | string[] };
     alwaysBuildSourceFiles?: string[];
     memoryAssign?: { [key: string]: SourceExtraMemoryAssignCfg };
 }
@@ -2398,7 +2398,7 @@ $(OUT_DIR):
                     .replace(/\.\.\//g, '')
                     .replace(/\.\//g, ''); // globmatch bug ? it can't parse path which have '.' or '..'
                 if (globmatch.isMatch(searchPath, expr)) {
-                    const val = patterns[expr]?.replace(/\r\n|\n/g, ' ').replace(/\\r|\\n|\\t/g, ' ').trim();
+                    const val = this.normalizeSourceOptionValue(patterns[expr]);
                     if (val) {
                         if (extraArgs[expr]) {
                             extraArgs[expr] = extraArgs[expr] + ' ' + val;
@@ -2415,7 +2415,7 @@ $(OUT_DIR):
             for (const expr in patterns) {
                 const searchPath = virtpath.trim();
                 if (globmatch.isMatch(searchPath, expr)) {
-                    const val = patterns[expr]?.replace(/\r\n|\n/g, ' ').replace(/\\r|\\n|\\t/g, ' ').trim();
+                    const val = this.normalizeSourceOptionValue(patterns[expr]);
                     if (val) {
                         if (extraArgs[expr]) {
                             extraArgs[expr] = extraArgs[expr] + ' ' + val;
@@ -2455,7 +2455,7 @@ $(OUT_DIR):
 
     private _matchExtraArgsForFolder(
         folderpath: string, isVirtpath?: boolean,
-        cfg?: SourceExtraCompilerOptionsCfg, callbk?: (pattern: string, pathInSearch: string, out_args: string) => boolean) {
+        cfg?: SourceExtraCompilerOptionsCfg, callbk?: (pattern: string, pathInSearch: string, out_args: string | undefined) => boolean) {
 
         if (cfg == undefined)
             return;
@@ -2466,7 +2466,7 @@ $(OUT_DIR):
                 for (const expr in patterns) {
                     const searchPath = folderpath.trim();
                     if (globmatch.isMatch(searchPath, expr) || searchPath == expr.replace(/\/\*\*$/, '').replace(/\/\*$/, '')) {
-                        const val = patterns[expr]?.replace(/\r\n|\n/g, ' ').replace(/\\r|\\n|\\t/g, ' ').trim();
+                        const val = this.normalizeSourceOptionValue(patterns[expr]);
                         if (callbk) {
                             if (callbk(expr, searchPath, val))
                                 return;
@@ -2482,7 +2482,7 @@ $(OUT_DIR):
                         .replace(/\.\.\//g, '')
                         .replace(/\.\//g, ''); // globmatch bug ? it can't parse path which have '.' or '..'
                     if (globmatch.isMatch(searchPath, expr) || searchPath == expr.replace(/\/\*\*$/, '').replace(/\/\*$/, '')) {
-                        const val = patterns[expr]?.replace(/\r\n|\n/g, ' ').replace(/\\r|\\n|\\t/g, ' ').trim();
+                        const val = this.normalizeSourceOptionValue(patterns[expr]);
                         if (callbk) {
                             if (callbk(expr, searchPath, val))
                                 return;
@@ -2491,6 +2491,23 @@ $(OUT_DIR):
                 }
             }
         }
+    }
+
+    private normalizeSourceOptionValue(input: string | string[] | undefined): string | undefined {
+        if (typeof input === 'string') {
+            const val = input.replace(/\r\n|\n/g, ' ').replace(/\\r|\\n|\\t/g, ' ').trim();
+            return val || undefined;
+        }
+        if (Array.isArray(input)) {
+            const val = input
+                .filter((item): item is string => typeof item === 'string')
+                .map(item => item.replace(/\r\n|\n/g, ' ').replace(/\\r|\\n|\\t/g, ' ').trim())
+                .filter(item => item.length > 0)
+                .join(' ')
+                .trim();
+            return val || undefined;
+        }
+        return undefined;
     }
 
     // 获取与文件路径绝对匹配的 pattern

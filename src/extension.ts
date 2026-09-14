@@ -142,6 +142,8 @@ export async function activate(context: vscode.ExtensionContext) {
     subscriptions.push(vscode.commands.registerCommand('_cl.eide.Operation.Open', () => operationExplorer.OnOpenProject()));
     subscriptions.push(vscode.commands.registerCommand('_cl.eide.Operation.Create', () => operationExplorer.OnCreateProject()));
     subscriptions.push(vscode.commands.registerCommand('_cl.eide.Operation.Import', () => operationExplorer.OnImportProject()));
+    subscriptions.push(vscode.commands.registerCommand('_cl.eide.Operation.OpenSysConfig', () => operationExplorer.OnOpenSysConfig()));
+    subscriptions.push(vscode.commands.registerCommand('_cl.eide.Operation.GenerateSysConfig', () => operationExplorer.OnGenerateSysConfig()));
     subscriptions.push(vscode.commands.registerCommand('_cl.eide.Operation.SetToolchainPath', () => operationExplorer.OnSetToolchainPath()));
     subscriptions.push(vscode.commands.registerCommand('_cl.eide.Operation.SetupUtilTools', () => operationExplorer.setupUtilTools()));
     subscriptions.push(vscode.commands.registerCommand('_cl.eide.Operation.openSettings', () => SettingManager.jumpToSettings('@ext:cl.eide')));
@@ -152,6 +154,8 @@ export async function activate(context: vscode.ExtensionContext) {
     subscriptions.push(vscode.commands.registerCommand('eide.operation.import_project', () => operationExplorer.OnImportProject()));
     subscriptions.push(vscode.commands.registerCommand('eide.operation.new_project', () => operationExplorer.OnCreateProject()));
     subscriptions.push(vscode.commands.registerCommand('eide.operation.open_project', () => operationExplorer.OnOpenProject()));
+    subscriptions.push(vscode.commands.registerCommand('eide.operation.open_sysconfig', () => operationExplorer.OnOpenSysConfig()));
+    subscriptions.push(vscode.commands.registerCommand('eide.operation.generate_sysconfig', () => operationExplorer.OnGenerateSysConfig()));
 
     // projects
     projectExplorer = new ProjectExplorer(context);
@@ -415,7 +419,7 @@ async function checkAndInstallBuiltPyPkgs() {
         ? NodePath.join(NodePath.dirname(py3), 'Lib', 'site-packages', 'memap')
         : NodePath.join(resManager.getLegacyBuilderDir().path, 'utils', 'memap');
     if (File.IsDir(memapPath)) {
-        const patchVer = 2;
+        const patchVer = 4;
         const patchFile = File.from(memapPath, '.patch');
         let curVer = -1;
         if (patchFile.IsFile())
@@ -424,6 +428,18 @@ async function checkAndInstallBuiltPyPkgs() {
             const dstF = File.from(memapPath, '__main__.py');
             const srcF = File.from(patchesDir.path, 'memap.py');
             dstF.Write(srcF.Read());
+
+            const prettyTableFile = File.from(memapPath, 'prettytable.py');
+            if (prettyTableFile.IsFile()) {
+                const oldContent = prettyTableFile.Read();
+                const newContent = oldContent.replace(
+                    /(^|\n)import pkg_resources(\r?\n)/,
+                    '$1# pkg_resources is optional for EIDE memap runtime$2'
+                );
+                if (newContent !== oldContent) {
+                    prettyTableFile.Write(newContent);
+                }
+            }
             patchFile.Write(patchVer.toString());
         }
     }
@@ -1264,6 +1280,8 @@ async function InitComponents(context: vscode.ExtensionContext): Promise<boolean
         const bar_proj = statusBarManager.create('project');
         const bar_make = statusBarManager.create('build');
         const bar_flash = statusBarManager.create('flash');
+        const bar_syscfg_open = statusBarManager.create('open-sysconfig');
+        const bar_syscfg_gen = statusBarManager.create('generate-sysconfig');
 
         bar_proj.text    = `EIDE Project: unspecified`;
         bar_proj.command = `_cl.eide.statusbar.switch-target`;
@@ -1276,6 +1294,14 @@ async function InitComponents(context: vscode.ExtensionContext): Promise<boolean
         bar_flash.text    = `$(arrow-down) Flash`;
         bar_flash.command = `_cl.eide.statusbar.flash`;
         bar_flash.tooltip = `Upload binary file to device`;
+
+        bar_syscfg_open.text    = `$(settings-gear) SysConfig`;
+        bar_syscfg_open.command = `eide.operation.open_sysconfig`;
+        bar_syscfg_open.tooltip = `Open TI SysConfig GUI`;
+
+        bar_syscfg_gen.text    = `$(sync) Gen SysCfg`;
+        bar_syscfg_gen.command = `eide.operation.generate_sysconfig`;
+        bar_syscfg_gen.tooltip = `Generate TI SysConfig code`;
     }
 
     // register bash profile for windows
@@ -1858,20 +1884,17 @@ class MapViewEditorProvider implements vscode.CustomTextEditorProvider {
                                 throw new Error(`We don't support this toolchain type: '${vInfo.toolchainId}' yet !`);
                         }
 
-                        if (os.platform() == 'win32') {
-                            // "%USERPROFILE%\.eide\bin\python36\python3" -m memap %*
-                            const py3 = ResManager.instance().getPython3();
-                            lines = ChildProcess
-                                .execFileSync(py3, ['-m', 'memap', '-t', memapTyp, '-d', vInfo.treeDepth.toString(), vInfo.mapPath])
-                                .toString().split(/\r\n|\n/);
-                        } else {
-                            // PYTHONPATH="/home/xxx/.eide/bin/builder/utils/memap" python -m memap -t GCC_ARM -d 100 "/home/xxx/build/Debug/stm32f1xx_gcc.map"
-                            const memapPkgDir = File.from(ResManager.GetInstance().getLegacyBuilderDir().path, 'utils', 'memap');
-                            const command = `PYTHONPATH="${memapPkgDir.path}" python -m memap -t ${memapTyp} -d ${vInfo.treeDepth} "${vInfo.mapPath}"`;
-                            lines = ChildProcess
-                                .execSync(command, { cwd: memapPkgDir.dir })
-                                .toString().split(/\r\n|\n/);
-                        }
+                        const py3 = ResManager.instance().getPython3();
+                        const memapPkgDir = File.from(ResManager.GetInstance().getLegacyBuilderDir().path, 'utils', 'memap');
+                        const memapEnv = Object.assign({}, process.env, {
+                            PYTHONPATH: memapPkgDir.path
+                        });
+                        lines = ChildProcess
+                            .execFileSync(py3, ['-m', 'memap', '-t', memapTyp, '-d', vInfo.treeDepth.toString(), vInfo.mapPath], {
+                                cwd: memapPkgDir.dir,
+                                env: memapEnv
+                            })
+                            .toString().split(/\r\n|\n/);
                     }
                     // use built-in tools
                     else {

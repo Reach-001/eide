@@ -301,6 +301,513 @@ export class OperationExplorer {
 
     //--------------- event -----------------
 
+    async OnOpenSysConfig(): Promise<void> {
+        try {
+            let root = WorkspaceManager.getInstance().getWorkspaceRoot();
+            if (!root) {
+                const folder = vscode.workspace.workspaceFolders?.[0];
+                if (folder) {
+                    root = new File(folder.uri.fsPath);
+                }
+            }
+
+            const syscfgFile = await this.pickSysConfigFile(root);
+            if (!syscfgFile) {
+                return;
+            }
+
+            const guiPath = await this.resolveSysConfigGuiPath();
+            if (!guiPath) {
+                return;
+            }
+
+            this.launchSysConfig(guiPath, syscfgFile);
+            GlobalEvent.emit('msg', newMessage('Info', `Opening SysConfig GUI: ${guiPath}`));
+        } catch (error) {
+            GlobalEvent.emit('msg', ExceptionToMessage(error, 'Warning'));
+        }
+    }
+
+    async OnGenerateSysConfig(): Promise<void> {
+        try {
+            let root = WorkspaceManager.getInstance().getWorkspaceRoot();
+            if (!root) {
+                const folder = vscode.workspace.workspaceFolders?.[0];
+                if (folder) {
+                    root = new File(folder.uri.fsPath);
+                }
+            }
+
+            const syscfgFile = await this.pickSysConfigFile(root);
+            if (!syscfgFile) {
+                return;
+            }
+
+            const cliPath = await this.resolveSysConfigCliPath();
+            if (!cliPath) {
+                return;
+            }
+
+            const productJson = await this.resolveMspm0SdkProductJson();
+            if (!productJson) {
+                return;
+            }
+
+            const outputDir = root?.IsDir() ? root.path : syscfgFile.dir;
+            const outputChannel = vscode.window.createOutputChannel('EIDE SysConfig');
+            outputChannel.clear();
+            outputChannel.show(true);
+            outputChannel.appendLine(`SysConfig CLI: ${cliPath}`);
+            outputChannel.appendLine(`MSPM0 SDK: ${productJson}`);
+            outputChannel.appendLine(`Script: ${syscfgFile.path}`);
+            outputChannel.appendLine(`Output: ${outputDir}`);
+
+            await vscode.window.withProgress({
+                location: vscode.ProgressLocation.Notification,
+                title: 'Generating SysConfig code'
+            }, async () => {
+                const result = await this.runSysConfigCli(cliPath, [
+                    '--product', productJson,
+                    '--compiler', 'gcc',
+                    '--script', syscfgFile.path,
+                    '--output', outputDir
+                ], syscfgFile.dir);
+                if (result.stdout) {
+                    outputChannel.append(result.stdout);
+                }
+                if (result.stderr) {
+                    outputChannel.append(result.stderr);
+                }
+            });
+
+            GlobalEvent.emit('msg', newMessage('Info', 'SysConfig 代码生成完成。'));
+        } catch (error) {
+            GlobalEvent.emit('msg', ExceptionToMessage(error, 'Warning'));
+        }
+    }
+
+    private async pickSysConfigFile(root?: File): Promise<File | undefined> {
+        if (!root || !root.IsDir()) {
+            const picked = await vscode.window.showOpenDialog({
+                openLabel: '选择 SysConfig 文件',
+                canSelectFiles: true,
+                canSelectFolders: false,
+                canSelectMany: false,
+                filters: {
+                    'TI SysConfig': ['syscfg']
+                }
+            });
+            return picked?.[0] ? new File(picked[0].fsPath) : undefined;
+        }
+
+        const files = this.findFilesBySuffix(root.path, '.syscfg')
+            .filter((file) => !file.includes(`${File.sep}build${File.sep}`));
+        if (files.length === 0) {
+            const picked = await vscode.window.showOpenDialog({
+                defaultUri: vscode.Uri.file(root.path),
+                openLabel: '选择 SysConfig 文件',
+                canSelectFiles: true,
+                canSelectFolders: false,
+                canSelectMany: false,
+                filters: {
+                    'TI SysConfig': ['syscfg']
+                }
+            });
+            return picked?.[0] ? new File(picked[0].fsPath) : undefined;
+        }
+
+        if (files.length === 1) {
+            return new File(files[0]);
+        }
+
+        const picked = await vscode.window.showQuickPick(
+            files.map((file) => ({
+                label: NodePath.basename(file),
+                description: NodePath.relative(root.path, file),
+                file
+            })),
+            { placeHolder: '选择要打开的 SysConfig 文件' }
+        );
+        return picked ? new File(picked.file) : undefined;
+    }
+
+    private findFilesBySuffix(root: string, suffix: string): string[] {
+        const result: string[] = [];
+        const visit = (dir: string) => {
+            for (const name of fs.readdirSync(dir)) {
+                if (name === '.git' || name === '.eide' || name === 'node_modules') {
+                    continue;
+                }
+                const fullPath = NodePath.join(dir, name);
+                const stat = fs.statSync(fullPath);
+                if (stat.isDirectory()) {
+                    visit(fullPath);
+                } else if (name.toLowerCase().endsWith(suffix)) {
+                    result.push(fullPath);
+                }
+            }
+        };
+        visit(root);
+        return result.sort();
+    }
+
+    private async resolveSysConfigGuiPath(): Promise<string | undefined> {
+        const configured = vscode.workspace.getConfiguration('EIDE').get<string>('TI.SysConfig.Path') || '';
+        const configuredPath = this.normalizeSysConfigGuiPath(configured);
+        if (configuredPath) {
+            return configuredPath;
+        }
+
+        const detected = this.detectSysConfigGuiPath();
+        if (detected) {
+            await this.tryUpdateSysConfigPath(detected);
+            return detected;
+        }
+
+        const selected = await vscode.window.showWarningMessage(
+            '未找到 TI SysConfig GUI，请选择 sysconfig_gui.sh 或 sysconfig_gui.bat。',
+            '选择路径',
+            '打开设置'
+        );
+        if (selected === '打开设置') {
+            await SettingManager.jumpToSettings('@ext:cl.eide EIDE.TI.SysConfig.Path');
+            return undefined;
+        }
+        if (selected === '选择路径') {
+            const picked = await vscode.window.showOpenDialog({
+                openLabel: '选择 SysConfig GUI',
+                canSelectFiles: true,
+                canSelectFolders: true,
+                canSelectMany: false
+            });
+            const guiPath = picked?.[0] ? this.normalizeSysConfigGuiPath(picked[0].fsPath) : undefined;
+            if (guiPath) {
+                await this.tryUpdateSysConfigPath(guiPath);
+            }
+            return guiPath;
+        }
+        return undefined;
+    }
+
+    private async resolveSysConfigCliPath(): Promise<string | undefined> {
+        const configured = vscode.workspace.getConfiguration('EIDE').get<string>('TI.SysConfig.Path') || '';
+        const configuredCli = this.normalizeSysConfigCliPath(configured);
+        if (configuredCli) {
+            return configuredCli;
+        }
+
+        const configuredGui = this.normalizeSysConfigGuiPath(configured);
+        if (configuredGui) {
+            const cli = this.normalizeSysConfigCliPath(NodePath.dirname(configuredGui));
+            if (cli) {
+                return cli;
+            }
+        }
+
+        const detected = this.detectSysConfigCliPath();
+        if (detected) {
+            return detected;
+        }
+
+        const guiPath = await this.resolveSysConfigGuiPath();
+        if (!guiPath) {
+            return undefined;
+        }
+        const cliPath = this.normalizeSysConfigCliPath(NodePath.dirname(guiPath));
+        if (cliPath) {
+            return cliPath;
+        }
+
+        vscode.window.showErrorMessage('未找到 TI SysConfig CLI，请确认 SysConfig 目录中存在 sysconfig_cli.sh 或 sysconfig_cli.bat。');
+        return undefined;
+    }
+
+    private async tryUpdateSysConfigPath(guiPath: string): Promise<void> {
+        try {
+            await vscode.workspace.getConfiguration('EIDE').update(
+                'TI.SysConfig.Path',
+                guiPath,
+                vscode.ConfigurationTarget.Global
+            );
+        } catch (error) {
+            GlobalEvent.log_warn(`Skip writing EIDE.TI.SysConfig.Path: ${(<Error>error).message}`);
+        }
+    }
+
+    private async resolveMspm0SdkProductJson(): Promise<string | undefined> {
+        const configured = vscode.workspace.getConfiguration('EIDE').get<string>('TI.MSPM0Sdk.Path') || '';
+        const configuredProduct = this.normalizeMspm0SdkProductJson(configured);
+        if (configuredProduct) {
+            return configuredProduct;
+        }
+
+        const detected = this.detectMspm0SdkProductJson();
+        if (detected) {
+            await this.tryUpdateMspm0SdkPath(NodePath.dirname(NodePath.dirname(detected)));
+            return detected;
+        }
+
+        const selected = await vscode.window.showWarningMessage(
+            '未找到 MSPM0 SDK，请选择 mspm0_sdk 根目录或 .metadata/product.json。',
+            '选择路径',
+            '打开设置'
+        );
+        if (selected === '打开设置') {
+            await SettingManager.jumpToSettings('@ext:cl.eide EIDE.TI.MSPM0Sdk.Path');
+            return undefined;
+        }
+        if (selected === '选择路径') {
+            const picked = await vscode.window.showOpenDialog({
+                openLabel: '选择 MSPM0 SDK',
+                canSelectFiles: true,
+                canSelectFolders: true,
+                canSelectMany: false
+            });
+            const productJson = picked?.[0] ? this.normalizeMspm0SdkProductJson(picked[0].fsPath) : undefined;
+            if (productJson) {
+                await this.tryUpdateMspm0SdkPath(NodePath.dirname(NodePath.dirname(productJson)));
+            }
+            return productJson;
+        }
+        return undefined;
+    }
+
+    private async tryUpdateMspm0SdkPath(sdkPath: string): Promise<void> {
+        try {
+            await vscode.workspace.getConfiguration('EIDE').update(
+                'TI.MSPM0Sdk.Path',
+                sdkPath,
+                vscode.ConfigurationTarget.Global
+            );
+        } catch (error) {
+            GlobalEvent.log_warn(`Skip writing EIDE.TI.MSPM0Sdk.Path: ${(<Error>error).message}`);
+        }
+    }
+
+    private normalizeSysConfigGuiPath(input: string): string | undefined {
+        const value = input.trim();
+        if (!value) {
+            return undefined;
+        }
+        const stat = fs.existsSync(value) ? fs.statSync(value) : undefined;
+        if (stat?.isFile()) {
+            return value;
+        }
+        if (stat?.isDirectory()) {
+            const candidates = process.platform === 'win32'
+                ? ['sysconfig_gui.bat', 'sysconfig_gui.cmd', 'sysconfig_gui.exe']
+                : ['sysconfig_gui.sh', 'sysconfig_gui'];
+            for (const name of candidates) {
+                const candidate = NodePath.join(value, name);
+                if (fs.existsSync(candidate) && fs.statSync(candidate).isFile()) {
+                    return candidate;
+                }
+            }
+        }
+        return undefined;
+    }
+
+    private normalizeSysConfigCliPath(input: string): string | undefined {
+        const value = input.trim();
+        if (!value) {
+            return undefined;
+        }
+        const stat = fs.existsSync(value) ? fs.statSync(value) : undefined;
+        if (stat?.isFile() && /sysconfig_cli(\.(sh|bat|cmd|exe))?$/i.test(NodePath.basename(value))) {
+            return value;
+        }
+        if (stat?.isDirectory()) {
+            const candidates = process.platform === 'win32'
+                ? ['sysconfig_cli.bat', 'sysconfig_cli.cmd', 'sysconfig_cli.exe']
+                : ['sysconfig_cli.sh', 'sysconfig_cli'];
+            for (const name of candidates) {
+                const candidate = NodePath.join(value, name);
+                if (fs.existsSync(candidate) && fs.statSync(candidate).isFile()) {
+                    return candidate;
+                }
+            }
+        }
+        return undefined;
+    }
+
+    private normalizeMspm0SdkProductJson(input: string): string | undefined {
+        const value = input.trim();
+        if (!value) {
+            return undefined;
+        }
+        const stat = fs.existsSync(value) ? fs.statSync(value) : undefined;
+        if (stat?.isFile() && NodePath.basename(value) === 'product.json') {
+            return value;
+        }
+        if (stat?.isDirectory()) {
+            const candidate = NodePath.join(value, '.metadata', 'product.json');
+            if (fs.existsSync(candidate) && fs.statSync(candidate).isFile()) {
+                return candidate;
+            }
+        }
+        return undefined;
+    }
+
+    private detectSysConfigGuiPath(): string | undefined {
+        const candidates: string[] = [];
+        const scanDirs = [
+            '/Users/reach/APP/TI',
+            '/Applications/TI',
+            '/Applications/ti',
+            '/opt/ti',
+            'C:\\ti'
+        ];
+
+        for (const dir of scanDirs) {
+            if (!fs.existsSync(dir)) {
+                continue;
+            }
+            for (const name of fs.readdirSync(dir)) {
+                if (/^sysconfig/i.test(name)) {
+                    const candidate = this.normalizeSysConfigGuiPath(NodePath.join(dir, name));
+                    if (candidate) {
+                        candidates.push(candidate);
+                    }
+                }
+            }
+        }
+
+        try {
+            const found = child_process.execFileSync(
+                process.platform === 'win32' ? 'where' : 'which',
+                [process.platform === 'win32' ? 'sysconfig_gui.bat' : 'sysconfig_gui.sh'],
+                { encoding: 'utf8' }
+            ).split(/\r?\n/).map((line) => line.trim()).find((line) => line);
+            if (found) {
+                candidates.push(found);
+            }
+        } catch {
+            // PATH lookup failure is fine; the caller prompts for a GUI path.
+        }
+
+        return candidates.sort().reverse()[0];
+    }
+
+    private detectSysConfigCliPath(): string | undefined {
+        const candidates: string[] = [];
+        const scanDirs = [
+            '/Users/reach/APP/TI',
+            '/Applications/TI',
+            '/Applications/ti',
+            '/opt/ti',
+            'C:\\ti'
+        ];
+
+        for (const dir of scanDirs) {
+            if (!fs.existsSync(dir)) {
+                continue;
+            }
+            for (const name of fs.readdirSync(dir)) {
+                if (/^sysconfig/i.test(name)) {
+                    const candidate = this.normalizeSysConfigCliPath(NodePath.join(dir, name));
+                    if (candidate) {
+                        candidates.push(candidate);
+                    }
+                }
+            }
+        }
+
+        try {
+            const found = child_process.execFileSync(
+                process.platform === 'win32' ? 'where' : 'which',
+                [process.platform === 'win32' ? 'sysconfig_cli.bat' : 'sysconfig_cli.sh'],
+                { encoding: 'utf8' }
+            ).split(/\r?\n/).map((line) => line.trim()).find((line) => line);
+            if (found) {
+                candidates.push(found);
+            }
+        } catch {
+            // PATH lookup failure is fine; the caller prompts for a CLI path.
+        }
+
+        return candidates.sort().reverse()[0];
+    }
+
+    private detectMspm0SdkProductJson(): string | undefined {
+        const candidates: string[] = [];
+        const scanDirs = [
+            '/Users/reach/APP/TI',
+            '/Users/reach/Downloads',
+            '/Applications/TI',
+            '/Applications/ti',
+            '/opt/ti',
+            'C:\\ti'
+        ];
+
+        const visit = (dir: string, depth: number) => {
+            if (depth < 0 || !fs.existsSync(dir)) {
+                return;
+            }
+            for (const name of fs.readdirSync(dir)) {
+                if (name === '.git' || name === 'node_modules') {
+                    continue;
+                }
+                const fullPath = NodePath.join(dir, name);
+                let stat: fs.Stats;
+                try {
+                    stat = fs.statSync(fullPath);
+                } catch {
+                    continue;
+                }
+                if (!stat.isDirectory()) {
+                    continue;
+                }
+                const productJson = this.normalizeMspm0SdkProductJson(fullPath);
+                if (productJson && /mspm0/i.test(fullPath)) {
+                    candidates.push(productJson);
+                }
+                if (depth > 0 && (/ti|sdk|devenv|install|download|百度网盘/i.test(name) || depth > 2)) {
+                    visit(fullPath, depth - 1);
+                }
+            }
+        };
+
+        for (const dir of scanDirs) {
+            visit(dir, 5);
+        }
+
+        return candidates.sort().reverse()[0];
+    }
+
+    private launchSysConfig(guiPath: string, syscfgFile: File): void {
+        const cwd = syscfgFile.dir;
+        let child: child_process.ChildProcess;
+        if (process.platform !== 'win32' && guiPath.endsWith('.sh')) {
+            child = child_process.spawn('/bin/bash', [guiPath, syscfgFile.path], {
+                cwd,
+                detached: true,
+                stdio: 'ignore'
+            });
+        } else {
+            child = child_process.spawn(guiPath, [syscfgFile.path], {
+                cwd,
+                detached: true,
+                stdio: 'ignore'
+            });
+        }
+        child.unref();
+    }
+
+    private runSysConfigCli(cliPath: string, args: string[], cwd: string): Promise<{ stdout: string; stderr: string }> {
+        return new Promise((resolve, reject) => {
+            const command = process.platform !== 'win32' && cliPath.endsWith('.sh') ? '/bin/bash' : cliPath;
+            const commandArgs = process.platform !== 'win32' && cliPath.endsWith('.sh') ? [cliPath].concat(args) : args;
+            child_process.execFile(command, commandArgs, { cwd }, (error, stdout, stderr) => {
+                if (error) {
+                    const message = [stdout, stderr, error.message].filter((item) => item).join('\n');
+                    reject(new Error(message));
+                    return;
+                }
+                resolve({ stdout, stderr });
+            });
+        });
+    }
+
     OnOpenProject() {
 
         vscode.window.showOpenDialog({
@@ -447,6 +954,12 @@ export class OperationExplorer {
                             label: 'STM32F103 Cortex-M3 Quick Start (GCC)',
                             detail: 'stm32f1xx gcc example project with gcc',
                             templateName: 'stm32f1xx_gcc',
+                            type: 'ARM'
+                        },
+                        {
+                            label: 'TI MSPM0G3507 示例工程（GCC/pyOCD）',
+                            detail: 'MSPM0G3507 Cortex-M0+ 最新示例工程，使用 GNU Arm GCC 与 CMSIS-DAP pyOCD',
+                            templateName: 'ti_mspm0g3507_gcc',
                             type: 'ARM'
                         },
                         {
@@ -695,15 +1208,15 @@ export class OperationExplorer {
             const makeToolchainDespTxt = (id: ToolchainName): string => {
                 const dir = toolchainManager.getToolchainExecutableFolder(id);
                 if (dir && dir.IsDir())
-                    return this.getStatusTxt(true) + ` Loc: ${dir.path}`;
+                    return this.getStatusTxt(true) + ` 路径: ${dir.path}`;
                 else
-                    return this.getStatusTxt(false) + ` Loc: ${dir?.path || ''}`
+                    return this.getStatusTxt(false) + ` 路径: ${dir?.path || ''}`
             };
 
             const toolchainPickItems: ToolchainDespPickItem[] = [
                 {
                     type: 'None',
-                    label: 'MCS51/STM8/8Bit Compiler',
+                    label: 'MCS51 / STM8 / 8 位编译器',
                     kind: vscode.QuickPickItemKind.Separator,
                 },
                 {
@@ -752,7 +1265,7 @@ export class OperationExplorer {
                 // armcc (non-free)
                 {
                     type: 'None',
-                    label: 'Arm C/C++ Compiler (non-free)',
+                    label: 'Arm C/C++ 编译器（商业/非免费）',
                     kind: vscode.QuickPickItemKind.Separator,
                 },
                 {
@@ -783,7 +1296,7 @@ export class OperationExplorer {
                 // gcc family
                 {
                     type: 'None',
-                    label: 'GCC Family Compiler (free)',
+                    label: 'GCC 系列编译器（免费）',
                     kind: vscode.QuickPickItemKind.Separator,
                 },
                 {
@@ -832,7 +1345,7 @@ export class OperationExplorer {
                 // llvm
                 {
                     type: 'None',
-                    label: 'LLVM (free)',
+                    label: 'LLVM（免费）',
                     kind: vscode.QuickPickItemKind.Separator,
                 },
                 {
@@ -847,7 +1360,7 @@ export class OperationExplorer {
 
             {
                 picker.title = view_str$operation$setToolchainPath;
-                picker.placeholder = 'Click one toolchain to setup it';
+                picker.placeholder = '选择一个工具链进行配置';
                 picker.canSelectMany = false;
                 picker.items = toolchainPickItems;
                 picker.matchOnDescription = true;
@@ -879,7 +1392,7 @@ export class OperationExplorer {
                         title: view_str$prompt$setupToolchainPrefix + ' (Global)',
                         value: toolchain.getToolchainPrefix(),
                         ignoreFocusOut: true,
-                        placeHolder: 'Input a new toolchain prefix'
+                        placeHolder: '输入新的编译器前缀'
                     });
 
                     if (val != undefined) {
@@ -924,13 +1437,13 @@ export class OperationExplorer {
 
             const pickItems: vscode.QuickPickItem[] = [
                 {
-                    label: 'Local',
-                    description: 'Use existed installation directory',
+                    label: '本地',
+                    description: '选择已经安装好的工具目录',
                     detail: view_str$prompt$tool_install_mode_local
                 },
                 {
-                    label: 'Online',
-                    description: 'Download from website and install',
+                    label: '在线',
+                    description: '从网络下载并安装',
                     detail: view_str$prompt$tool_install_mode_online
                 }
             ];
@@ -944,7 +1457,7 @@ export class OperationExplorer {
                 return;
             }
 
-            if (select.label == 'Online') {
+            if (select.label == '在线') {
                 await resInstaller.installTool(item.type);
                 return;
             }
@@ -1009,7 +1522,7 @@ export class OperationExplorer {
         const selections: UtilToolPickItem[] = [
             {
                 id: 'null',
-                label: 'built-in',
+                label: '内置工具',
                 kind: vscode.QuickPickItemKind.Separator
             }
         ];
@@ -1026,7 +1539,7 @@ export class OperationExplorer {
                 hasDiv = true;
                 selections.push({
                     id: 'null',
-                    label: 'external',
+                    label: '外部工具',
                     kind: vscode.QuickPickItemKind.Separator
                 });
             }
@@ -1035,9 +1548,9 @@ export class OperationExplorer {
             if (!detail) {
                 detail = `ID: ${t.resource_name}`;
                 if (t.setting_name) { // built-in
-                    detail += `, Setting: EIDE.${t.setting_name}`;
+                    detail += `, 设置项: EIDE.${t.setting_name}`;
                 } else if (t.url) {
-                    detail += `, From: ${t.url}`;
+                    detail += `, 来源: ${t.url}`;
                 }
             }
 
@@ -1055,16 +1568,16 @@ export class OperationExplorer {
             matchOnDescription: true,
             matchOnDetail: true,
             ignoreFocusOut: true,
-            placeHolder: 'Select one to install it'
+            placeHolder: '选择一个工具进行安装或配置'
         });
 
         if (sel == undefined)
             return;
 
         if (sel.isInstalled) {
-            const msg = `This package '${sel.label}' has been installed, do you want to reinstall it ?`;
-            const ans = await vscode.window.showInformationMessage(msg, 'Yes', 'Cancel');
-            if (ans != 'Yes') return;
+            const msg = `工具 '${sel.label}' 已安装，是否重新安装？`;
+            const ans = await vscode.window.showInformationMessage(msg, '是', '取消');
+            if (ans != '是') return;
         }
 
         await resInstaller.installTool(sel.id);

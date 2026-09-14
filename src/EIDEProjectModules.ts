@@ -2738,6 +2738,101 @@ class OpenOCDUploadModel extends UploadConfigModel<OpenOCDFlashOptions> {
 
     uploader: HexUploaderType = 'OpenOCD';
 
+    async ShowModifyWindow(key: string, prjRootDir: File) {
+        if (key !== 'bin') {
+            await super.ShowModifyWindow(key, prjRootDir);
+            return;
+        }
+
+        const inputValue = '<input>';
+        const browseValue = '<browse>';
+        const pickItems: CompileConfigPickItem[] = [
+            {
+                label: '默认 HEX（推荐）',
+                description: '${ExecutableName}.hex',
+                detail: '使用当前目标生成的 HEX 文件，适合大多数 MSPM0/DAPLink 烧录场景',
+                val: ''
+            },
+            {
+                label: '默认 BIN',
+                description: '${ExecutableName}.bin',
+                detail: '使用当前目标生成的 BIN 文件，烧录时会使用 baseAddr 起始地址',
+                val: '${ExecutableName}.bin'
+            }
+        ];
+
+        [
+            { label: '当前输出 HEX', val: '${ExecutableName}.hex', ext: '.hex' },
+            { label: '当前输出 BIN', val: '${ExecutableName}.bin', ext: '.bin' }
+        ].forEach((item) => {
+            const fpath = this.api.resolveEnvVar(item.val);
+            if (File.IsFile(fpath)) {
+                pickItems.push({
+                    label: item.label,
+                    description: this.api.toRelativePath(fpath) || fpath,
+                    detail: '检测到构建输出文件',
+                    val: item.val
+                });
+            }
+        });
+
+        pickItems.push(
+            {
+                label: '浏览文件...',
+                description: '选择 .hex / .bin 文件',
+                detail: '从当前工程目录中选择一个烧录文件',
+                val: browseValue
+            },
+            {
+                label: '手动输入...',
+                description: '高级用法',
+                detail: '例如 ${ExecutableName}.hex、${ExecutableName}.bin 或自定义相对路径',
+                val: inputValue
+            }
+        );
+
+        const selected = await vscode.window.showQuickPick(pickItems, {
+            canPickMany: false,
+            matchOnDescription: true,
+            matchOnDetail: true,
+            ignoreFocusOut: true,
+            placeHolder: '选择 OpenOCD 要烧录的程序文件'
+        });
+
+        if (!selected) {
+            return;
+        }
+
+        if (selected.val === browseValue) {
+            const uri = await vscode.window.showOpenDialog({
+                defaultUri: vscode.Uri.file(prjRootDir.path),
+                filters: {
+                    'Program files': ['hex', 'bin', 'elf'],
+                    'All files': ['*']
+                },
+                canSelectFiles: true,
+                canSelectFolders: false,
+                canSelectMany: false
+            });
+            if (uri && uri.length > 0) {
+                this.SetKeyValue(key, prjRootDir.ToRelativePath(uri[0].fsPath) || uri[0].fsPath);
+            }
+            return;
+        }
+
+        if (selected.val === inputValue) {
+            const val = await vscode.window.showInputBox({
+                value: this.data.bin || '${ExecutableName}.hex',
+                ignoreFocusOut: true,
+                placeHolder: '输入 .hex / .bin 文件路径'
+            });
+            this.SetKeyValue(key, val?.trim());
+            return;
+        }
+
+        this.SetKeyValue(key, selected.val !== undefined ? selected.val : selected.label);
+    }
+
     GetKeyDescription(key: string): string {
         switch (key) {
             case 'target':
@@ -2753,6 +2848,8 @@ class OpenOCDUploadModel extends UploadConfigModel<OpenOCDFlashOptions> {
 
     getKeyValue(key: string): string {
         switch (key) {
+            case 'bin':
+                return this.data.bin || '${ExecutableName}.hex';
             case 'target':
             case 'interface':
                 // beautify the display for value

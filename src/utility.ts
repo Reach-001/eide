@@ -725,6 +725,7 @@ export interface ShellCommandOptions {
     cwd?: string;
     silent?: boolean;
     source?: string;
+    waitForExit?: boolean;
 }
 
 export async function sendCommandToTerminal(title: string, commandLine: string, opts?: ShellCommandOptions) {
@@ -768,7 +769,7 @@ export async function sendCommandToTerminal(title: string, commandLine: string, 
                 shellOption.shellArgs = ['-c'];
             }
             // init task
-            const task = new vscode.Task({ type: 'shell', command: commandLine }, vscode.TaskScope.Global,
+            const task = new vscode.Task({ type: 'eide.bash', command: commandLine, label: title }, vscode.TaskScope.Global,
                 title, opts?.source || 'eide', new vscode.ShellExecution(commandLine, shellOption), []);
             task.isBackground = false;
             task.presentationOptions = {
@@ -780,7 +781,18 @@ export async function sendCommandToTerminal(title: string, commandLine: string, 
                 task.presentationOptions.reveal = vscode.TaskRevealKind.Silent;
                 task.presentationOptions.showReuseMessage = false;
             }
-            return await vscode.tasks.executeTask(task);
+            const execution = await vscode.tasks.executeTask(task);
+            if (opts?.waitForExit) {
+                await new Promise<void>((resolve) => {
+                    const disposable = vscode.tasks.onDidEndTaskProcess((event) => {
+                        if (event.execution === execution) {
+                            disposable.dispose();
+                            resolve();
+                        }
+                    });
+                });
+            }
+            return execution;
         }
 
     } catch (error) {

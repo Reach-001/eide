@@ -27,7 +27,10 @@ import sys
 import re
 import csv
 import json
-import yaml
+try:
+    import yaml
+except ImportError:
+    yaml = None
 from argparse import ArgumentParser
 from copy import deepcopy
 from collections import defaultdict
@@ -982,7 +985,7 @@ def main():
     # Parse and decode a map file
     if args.file and args.toolchain:
         mapViewPath = args.file + '.view'
-        if exists(mapViewPath):
+        if yaml is not None and exists(mapViewPath):
             global TOOLCHAIN_BINDIR, TOOLCHAIN_ROOTDIR
             with open(mapViewPath, 'r', encoding='utf-8') as f:
                 mapViewData = yaml.safe_load(f)
