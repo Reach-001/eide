@@ -29,7 +29,7 @@ vsc-extension-quickstart.md
 *.vscodeignore
 
 # internal template projects
-res/template/projects
+templates/projects
 *.js.map
 
 # eide makefile template

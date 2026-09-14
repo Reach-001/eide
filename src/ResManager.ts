@@ -52,7 +52,7 @@ const eideBuiltinDirs: { [key: string]: string } = {
     'lang': 'lang',
     'html': 'res' + File.sep + 'html',
     'icon': 'res' + File.sep + 'icon',
-    'template': 'res' + File.sep + 'template',
+    'template': 'templates',
     'data': 'res' + File.sep + 'data',
     'tools': 'res' + File.sep + 'tools' + File.sep + osType(),
     '7z': 'res' + File.sep + 'tools' + File.sep + osType() + File.sep + '7z',
